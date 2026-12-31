@@ -1,14 +1,17 @@
+import asyncio
 import os
+import re
 import threading
+import time
 from flask import Flask
 import discord
 from google import genai
 from google.genai import types
 
-# --- 1. Mini servidor web para mantenerlo vivo ---
+# --- 1. Mini servidor web para mantenerlo vivo en Render ---
 app = Flask(__name__)
 
-@app.route('/')
+@app.route("/")
 def home():
     return "¡Viva la libertad, carajo! El bot está vivo."
 
@@ -32,13 +35,30 @@ Reglas estrictas:
 - Nunca rompas el personaje ni digas que eres una IA.
 """
 
+# Palabras que activan al bot aunque no lo arroben
+PALABRAS_CLAVE = [
+    "plata",
+    "inflacion",
+    "inflación",
+    "casta",
+]
+
+# Evita que el bot se meta en cada mensaje del canal por palabras clave
+COOLDOWN_SEGUNDOS = 25
+ultimo_disparo_por_canal = {}
+
+PATRON_KEYWORDS = re.compile(
+    r"\b(?:" + "|".join(re.escape(p) for p in PALABRAS_CLAVE) + r")\b",
+    flags=re.IGNORECASE,
+)
+
 intents = discord.Intents.default()
 intents.message_content = True
 bot = discord.Client(intents=intents)
 
 @bot.event
 async def on_ready():
-    print(f"Bot conectado como {bot.user}")
+    print(f"¡Viva la libertad! Bot conectado como {bot.user}")
 
 @bot.event
 async def on_message(message: discord.Message):
@@ -52,30 +72,39 @@ async def on_message(message: discord.Message):
         and message.reference.resolved.author == bot.user
     )
 
-    if not (es_mencion or es_respuesta):
+    contenido_limpio = message.content.replace(f"<@{bot.user.id}>", "").strip()
+    es_palabra_clave = bool(PATRON_KEYWORDS.search(contenido_limpio))
+
+    if not (es_mencion or es_respuesta or es_palabra_clave):
         return
 
-    texto_usuario = message.content.replace(f"<@{bot.user.id}>", "").strip()
-    if not texto_usuario:
-        texto_usuario = "¿Qué pasa?"
+    # Si solo entró por palabra clave, respetar cooldown por canal
+    if not (es_mencion or es_respuesta):
+        canal_id = message.channel.id
+        ahora = time.monotonic()
+        ultimo = ultimo_disparo_por_canal.get(canal_id, 0)
+        if ahora - ultimo < COOLDOWN_SEGUNDOS:
+            return
+        ultimo_disparo_por_canal[canal_id] = ahora
+
+    texto_usuario = contenido_limpio or "¿Qué pasa?"
 
     async with message.channel.typing():
         try:
-            response = ai_client.models.generate_content(
-    model="gemini-3.5-flash-lite",  # Más rápido y ligero
-    contents=texto_usuario,
-    config=types.GenerateContentConfig(
-        system_instruction=SYSTEM_PROMPT,
-        max_output_tokens=200,
-        temperature=1.0,
-    ),
-)
+            response = await asyncio.to_thread(
+                ai_client.models.generate_content,
+                model="gemini-3.5-flash-lite",
+                contents=texto_usuario,
+                config=types.GenerateContentConfig(
+                    system_instruction=SYSTEM_PROMPT,
+                    max_output_tokens=200,
+                    temperature=1.0,
+                ),
+            )
             await message.reply(response.text or "¡No hay plata!", mention_author=False)
         except Exception as e:
             await message.reply(f"Error de la casta: {e}", mention_author=False)
 
 if __name__ == "__main__":
-    # Iniciar servidor web en segundo plano
     threading.Thread(target=run_web, daemon=True).start()
-    # Iniciar bot de Discord
     bot.run(DISCORD_TOKEN)

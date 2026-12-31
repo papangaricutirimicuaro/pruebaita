@@ -62,14 +62,15 @@ async def on_message(message: discord.Message):
     async with message.channel.typing():
         try:
             response = ai_client.models.generate_content(
-                model="gemini-3.8-flash",
-                contents=texto_usuario,
-                config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_PROMPT,
-                    max_output_tokens=1000,
-                    temperature=1.0,
-                ),
-            )
+    model="gemini-3.5-flash-lite",  # Más rápido y ligero
+    contents=texto_usuario,
+    config=types.GenerateContentConfig(
+        system_instruction=SYSTEM_PROMPT,
+        max_output_tokens=200,
+        temperature=1.0,
+        thinking_config=types.ThinkingConfig(thinking_budget=0),  # Sin demora de razonamiento
+    ),
+)
             await message.reply(response.text or "¡No hay plata!", mention_author=False)
         except Exception as e:
             await message.reply(f"Error de la casta: {e}", mention_author=False)

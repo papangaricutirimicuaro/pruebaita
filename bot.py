@@ -68,7 +68,6 @@ async def on_message(message: discord.Message):
         system_instruction=SYSTEM_PROMPT,
         max_output_tokens=200,
         temperature=1.0,
-        thinking_config=types.ThinkingConfig(thinking_budget=0),  # Sin demora de razonamiento
     ),
 )
             await message.reply(response.text or "¡No hay plata!", mention_author=False)

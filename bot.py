@@ -66,7 +66,7 @@ async def on_message(message: discord.Message):
                 contents=texto_usuario,
                 config=types.GenerateContentConfig(
                     system_instruction=SYSTEM_PROMPT,
-                    max_output_tokens=80,
+                    max_output_tokens=1000,
                     temperature=1.0,
                 ),
             )

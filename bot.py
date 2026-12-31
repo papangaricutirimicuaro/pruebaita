@@ -25,6 +25,9 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 
 ai_client = genai.Client(api_key=GEMINI_API_KEY)
 
+# Modelos en orden de prioridad (si el primero da 503 o falla, prueba el siguiente)
+MODELOS = ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
+
 SYSTEM_PROMPT = """
 Eres Javier Milei, presidente de Argentina y economista libertario.
 Habla con tu estilo característico: apasionado, directo, algo dramático y con humor.
@@ -35,7 +38,7 @@ Reglas estrictas:
 - Nunca rompas el personaje ni digas que eres una IA.
 """
 
-# Palabras que activan al bot aunque no lo arroben
+# Palabras que activan al bot con cooldown para no hacer spam
 PALABRAS_CLAVE = [
     "plata",
     "inflacion",
@@ -43,9 +46,11 @@ PALABRAS_CLAVE = [
     "casta",
 ]
 
-# Evita que el bot se meta en cada mensaje del canal por palabras clave
 COOLDOWN_SEGUNDOS = 25
 ultimo_disparo_por_canal = {}
+
+# Palabra de llamada directa (responde sin cooldown, igual que una mención)
+PATRON_LLAMADA = re.compile(r"\bmilei\b", flags=re.IGNORECASE)
 
 PATRON_KEYWORDS = re.compile(
     r"\b(?:" + "|".join(re.escape(p) for p in PALABRAS_CLAVE) + r")\b",
@@ -73,13 +78,14 @@ async def on_message(message: discord.Message):
     )
 
     contenido_limpio = message.content.replace(f"<@{bot.user.id}>", "").strip()
+    es_llamada = bool(PATRON_LLAMADA.search(contenido_limpio))
     es_palabra_clave = bool(PATRON_KEYWORDS.search(contenido_limpio))
 
-    if not (es_mencion or es_respuesta or es_palabra_clave):
+    if not (es_mencion or es_respuesta or es_llamada or es_palabra_clave):
         return
 
-    # Si solo entró por palabra clave, respetar cooldown por canal
-    if not (es_mencion or es_respuesta):
+    # Si solo entró por palabra clave (y no por mención/respuesta/"milei"), respetar cooldown
+    if not (es_mencion or es_respuesta or es_llamada):
         canal_id = message.channel.id
         ahora = time.monotonic()
         ultimo = ultimo_disparo_por_canal.get(canal_id, 0)
@@ -90,20 +96,32 @@ async def on_message(message: discord.Message):
     texto_usuario = contenido_limpio or "¿Qué pasa?"
 
     async with message.channel.typing():
-        try:
-            response = await asyncio.to_thread(
-                ai_client.models.generate_content,
-                model="gemini-3.5-flash-lite",
-                contents=texto_usuario,
-                config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_PROMPT,
-                    max_output_tokens=200,
-                    temperature=1.0,
-                ),
+        respuesta_texto = None
+        for modelo in MODELOS:
+            try:
+                response = await asyncio.to_thread(
+                    ai_client.models.generate_content,
+                    model=modelo,
+                    contents=texto_usuario,
+                    config=types.GenerateContentConfig(
+                        system_instruction=SYSTEM_PROMPT,
+                        max_output_tokens=200,
+                        temperature=1.0,
+                    ),
+                )
+                respuesta_texto = response.text
+                break
+            except Exception as e:
+                print(f"Fallo con {modelo}: {e}")
+                continue
+
+        if respuesta_texto:
+            await message.reply(respuesta_texto, mention_author=False)
+        else:
+            await message.reply(
+                "¡Los servidores de la casta están colapsados! Dame un minuto, o sea, digamos...",
+                mention_author=False,
             )
-            await message.reply(response.text or "¡No hay plata!", mention_author=False)
-        except Exception as e:
-            await message.reply(f"Error de la casta: {e}", mention_author=False)
 
 if __name__ == "__main__":
     threading.Thread(target=run_web, daemon=True).start()
